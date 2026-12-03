@@ -15,7 +15,6 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
-#include <HTTPUpdate.h>
 #include <Update.h>
 #include <Preferences.h>
 #include "esp_ota_ops.h"
@@ -3046,8 +3045,12 @@ const char *lookWord(int az) {
 }
 
 void wrap360(double &a) {
-  while (a < 0) a += 360;
-  while (a >= 360) a -= 360;
+  if (!isfinite(a)) {
+    a = 0;
+    return;
+  }
+  a = fmod(a, 360.0);
+  if (a < 0) a += 360.0;
 }
 
 double unixToJd(time_t t) { return 2440587.5 + (double)t / 86400.0; }
@@ -3434,7 +3437,11 @@ void closeIssPass(time_t start, time_t lastVis, const char *from) {
     strlcpy(rise, lookWord(az), sizeof(rise));
   }
   time_t t1 = lastVis;
-  while (issViewAt(t1 + 10, &az, &el)) t1 += 10;
+  int guard = 0;
+  while (guard < 120 && issViewAt(t1 + 10, &az, &el)) {
+    t1 += 10;
+    guard++;
+  }
   recordIssPass(t0, t1, rise);
 }
 
@@ -3464,7 +3471,7 @@ void buildIssTrackAndPasses() {
   time_t start = 0, lastVis = 0;
   char riseD[4] = "";
   for (int s = 0; s < ISS_SEARCH_MIN && nIssPass < 5; s += 1) {
-    if ((s & 127) == 0) vTaskDelay(pdMS_TO_TICKS(1));
+    if ((s & 31) == 0) vTaskDelay(pdMS_TO_TICKS(1));
     time_t t = now + s * 60;
     int az = 0, el = 0;
     bool vis = issViewAt(t, &az, &el);
@@ -4497,27 +4504,80 @@ void otaFlashGithub() {
     otaNote("net busy");
     return;
   }
-  WiFiClientSecure c;
-  c.setInsecure();
-  HTTPUpdate u(180000);
-  u.rebootOnUpdate(false);
-  u.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
-  u.onProgress(otaProgress);
-  t_httpUpdate_return r = u.update(
-      c, url, "", [](HTTPClient *http) {
-        if (!http) return;
-        http->addHeader("Accept", "application/octet-stream");
-        http->setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
-        http->setTimeout(180000);
-      });
+  WiFiClientSecure cli;
+  cli.setInsecure();
+  HTTPClient http;
+  hfsHttp(http, 180000);
+  http.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
+  bool begun = false;
+  const char *why = "download fail";
+  if (!http.begin(cli, url)) {
+    httpUnlock();
+    otaNote(why);
+    return;
+  }
+  int code = http.GET();
+  int len = http.getSize();
+  const esp_partition_t *slot = esp_ota_get_next_update_partition(NULL);
+  if (code != 200 || len < 100000) {
+    if (code != 200) why = "download fail";
+    else why = "file too small";
+  } else if (slot && (size_t)len > slot->size) {
+    why = "file bigger than update slot";
+  } else if (!Update.begin((size_t)len)) {
+    why = "flash begin fail";
+  } else {
+    begun = true;
+    WiFiClient *stream = http.getStreamPtr();
+    if (!stream) why = "download fail";
+    else {
+      uint8_t *buf = (uint8_t *)ps_malloc(4096);
+      if (!buf) buf = (uint8_t *)malloc(4096);
+      if (!buf) why = "no ram";
+      else {
+        size_t got = 0;
+        uint32_t idle = millis();
+        why = nullptr;
+        while (got < (size_t)len) {
+          int n = stream->read(buf, 4096);
+          if (n <= 0) {
+            if (!http.connected() || millis() - idle > 20000UL) {
+              why = "download fail";
+              break;
+            }
+            delay(2);
+            continue;
+          }
+          idle = millis();
+          if (got == 0 && buf[0] != 0xE9) {
+            why = "not a firmware file";
+            break;
+          }
+          if (Update.write(buf, (size_t)n) != (size_t)n) {
+            why = "flash write fail";
+            break;
+          }
+          got += (size_t)n;
+          otaProgress((int)got, len);
+        }
+        free(buf);
+        if (!why && got != (size_t)len) why = "download fail";
+        if (!why && !Update.end(true)) why = "flash end fail";
+      }
+    }
+  }
+  if (begun && why) Update.abort();
+  http.end();
+  cli.stop();
   httpUnlock();
-  if (r == HTTP_UPDATE_OK) {
-    otaPct = 100;
-    otaNote("done  rebooting");
-    delay(800);
-    ESP.restart();
-  } else
-    otaNote("download fail");
+  if (why) {
+    otaNote(why);
+    return;
+  }
+  otaPct = 100;
+  otaNote("done  rebooting");
+  delay(800);
+  ESP.restart();
 }
 
 void otaFlashSd() {
@@ -6354,14 +6414,15 @@ void drawWifi() {
   centre("JOIN WIFI", CX, 9);
   chip(391, 5, 84, 20, "SCAN", wifiScanBusy);
   chip(4, 30, 32, 22, "<", false);
-  chip(444, 30, 32, 22, ">", false);
   for (int i = 0; i < 2; i++) {
     int idx = wifiScanTop + i;
     if (idx >= nWifiScan) break;
     char shown[18];
     strlcpy(shown, wifiScan[idx], sizeof(shown));
-    chip(40 + i * 200, 30, 196, 22, shown, !strcmp(wifiScan[idx], wifiSsid));
+    int nw = (i == 1) ? 172 : 196;
+    chip(40 + i * 200, 30, nw, 22, shown, !strcmp(wifiScan[idx], wifiSsid));
   }
+  chip(420, 30, 56, 22, ">", false);
   if (wifiMsg[0] && nWifiScan == 0) {
     gfx->setTextColor(COL_YEL, COL_BG);
     gfx->setTextSize(1);
@@ -6404,6 +6465,12 @@ void startWifiScan() {
   WiFi.scanNetworks(true, false);
 }
 
+void settleGlass() {
+  if (!rgbBus) return;
+  rgbBus->restartPanel();
+  rgbBus->restartPanel();
+}
+
 void pollWifiScan() {
   if (!wifiScanBusy) return;
   int n = WiFi.scanComplete();
@@ -6423,7 +6490,10 @@ void pollWifiScan() {
     wifiMsg[0] = 0;
   else
     strlcpy(wifiMsg, "none found  type name", sizeof(wifiMsg));
-  if (page == PG_WIFI) drawWifi();
+  if (page == PG_WIFI) {
+    settleGlass();
+    drawWifi();
+  }
 }
 
 void applyWifiSave() {
@@ -6455,8 +6525,11 @@ void applyWifiSave() {
 void openWifi() {
   wifiFocus = wifiSsid[0] ? 1 : 0;
   wifiMsg[0] = 0;
+  settleGlass();
   drawWifi();
   startWifiScan();
+  settleGlass();
+  drawWifi();
   wifiRedrawAt = millis() ? millis() : 1;
 }
 
@@ -6684,6 +6757,7 @@ void onTap(int x, int y) {
   if (page != PG_WIFI) return;
   if (hit(x, y, 391, 5, 475, 25)) {
     startWifiScan();
+    settleGlass();
     drawWifi();
     return;
   }
@@ -6695,7 +6769,7 @@ void onTap(int x, int y) {
     }
     return;
   }
-  if (hit(x, y, 444, 30, 476, 52)) {
+  if (hit(x, y, 420, 30, 479, 52)) {
     if (nWifiScan > 1) {
       if (wifiScanTop + 1 < nWifiScan) wifiScanTop++;
       else wifiScanTop = 0;
@@ -6706,7 +6780,8 @@ void onTap(int x, int y) {
   for (int i = 0; i < 2; i++) {
     int idx = wifiScanTop + i;
     if (idx >= nWifiScan) break;
-    if (hit(x, y, 40 + i * 200, 30, 235 + i * 200, 52)) {
+    int x1 = (i == 1) ? 411 : 235 + i * 200;
+    if (hit(x, y, 40 + i * 200, 30, x1, 52)) {
       strlcpy(wifiSsid, wifiScan[idx], sizeof(wifiSsid));
       wifiFocus = 1;
       wifiMsg[0] = 0;
@@ -6787,6 +6862,7 @@ void connectWifi() {
   uint32_t t0 = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) delay(50);
   wifiOk = wifiLinked();
+  settleGlass();
   if (!wifiOk) {
     drawScope();
     return;
@@ -6848,6 +6924,7 @@ void loop() {
   pollWifiScan();
   if (wifiRedrawAt && page == PG_WIFI && millis() - wifiRedrawAt > 250UL) {
     wifiRedrawAt = 0;
+    settleGlass();
     drawWifi();
   }
   int xs[2], ys[2];
