@@ -1,8 +1,20 @@
 Mega 4.3 version 1.0. Published 23 Nov 2026.
+
+20 Dec 2026. Version stays 1.0. On first boot, with no saved Wi-Fi name, connectWifi draws JOIN WIFI and returns. That first page does not call openWifi. MARKERS on the home screen can draw a short direction line ahead of each triangle. NUMBERS does not draw that line. Settings has DIRS to turn the line on or off, and the choice is saved. The zip and airport keyboard declares applyGeo before that page uses it. Clock stays 9000000. Bounce stays 272 * 20. ota/mega43.bin is 1285264 bytes and starts with E9.
+
+2 Dec 2026. The Wi-Fi radio was shifting the picture, so the page looked split and the right side flashed out of place. settleGlass restarts the RGB panel twice, then the page is drawn. It runs before the Wi-Fi page, after SCAN starts, after SCAN finishes, after a join, and on the short redraw that follows the scan. Clock stays 9000000. Bounce stays 272 * 20. Porches and the touch map stay. Do not copy this restart onto the Waveshare 7.
 CHECK reads ota/version_43.txt. INSTALL reads ota/mega43.bin.
 The app bin for the flash download tool is sketch\mega_43\mega_43.ino.esp32s3.bin at address 0x10000.
 Field lists 6 planes per page and has a NEXT PAGE button. Traffic lists 8 per page.
 A landing city is dropped when the airplane is moving and that airport is more than 90 degrees off the nose.
+
+Version file, 23 Nov 2026
+  httpGetSmall keeps a download only when it is longer than 4 bytes. The line is ok = got > 4.
+  "1.0" plus a newline is 4 bytes. CHECK then says version_43.txt is not on GitHub even though the file is there.
+  ota/version_43.txt on GitHub is "1.0" followed by spaces. That download is 10 bytes. CHECK trims it back to 1.0.
+  The 7 inch sketch uses got > 0, so a 4-byte version file is valid there. Do not copy that short file onto this sketch.
+  The app bin was not replaced. ota/mega43.bin is still 1291376 bytes.
+
 This is the Freenove FNK0115B, 4.3 inch, 480x272. It is not the Waveshare 7 inch.
 
 Sketch: mega_43\sketch\mega_43\mega_43.ino
@@ -18,7 +30,7 @@ Touch is XPT2046. SPI.begin before ts.begin. Rotation 0.
 Two samples, 4 ms apart. Drop them if they differ by more than 20.
 Raw map x 3800 to 170, y 250 to 3800, then flip both axes.
 Map photos are copied in 1024-byte chunks, drawn twice, and thrown away if the two signatures differ.
-This sketch does not restart the panel after Wi-Fi.
+This sketch restarts the RGB panel twice around Wi-Fi, then draws the page. That is settleGlass. The picture is not left split.
 
 Product
 Version 1.0. Prefs name mega43, so Factory does not clear the old Home Field Scope or the 7 inch Mega.

@@ -122,6 +122,7 @@ uint32_t lastStorm = 0;
 bool unitsF = true;
 bool summerTime = true;
 bool showMarks = true;
+bool dirsOn = true;
 bool shipsOn = false;
 int saverMin = 0;
 char saverFile[24][72];
@@ -634,6 +635,7 @@ void buildIssOrbitPath();
 void alignIssPathToLive();
 void drawDetail();
 void openGeo(int which);
+void applyGeo();
 
 void loadPrefs() {
   prefs.begin("mega43", true);
@@ -653,6 +655,7 @@ void loadPrefs() {
   summerTime = prefs.getBool("sumr", true);
   strlcpy(tzSaved, prefs.getString("tz", "").c_str(), sizeof(tzSaved));
   showMarks = prefs.getBool("marks", true);
+  dirsOn = prefs.getBool("dirs", true);
   dayMode = prefs.getBool("dayv", false);
   saverMin = prefs.getInt("saver", 0);
   if (saverMin != 0 && saverMin != 2 && saverMin != 5 && saverMin != 15) saverMin = 0;
@@ -681,6 +684,7 @@ void writeScopeSettings() {
   prefs.putBool("sumr", summerTime);
   prefs.putString("tz", tzSaved);
   prefs.putBool("marks", showMarks);
+  prefs.putBool("dirs", dirsOn);
   prefs.putBool("ships", shipsOn);
   prefs.putString("zip", zipCode);
   prefs.putBool("dayv", dayMode);
@@ -1840,6 +1844,15 @@ void planeArrow(int ix, int iy, float hdg, uint16_t pc) {
   int px = (int)(cosf(h) * 5);
   int py = (int)(sinf(h) * 5);
   gfx->fillTriangle(tipx, tipy, bxx - px, byy - py, bxx + px, byy + py, pc);
+}
+
+void planeDir(int ix, int iy, float hdg, uint16_t pc) {
+  float h = hdg * 0.0174533f;
+  int x0 = ix + (int)(sinf(h) * 10);
+  int y0 = iy - (int)(cosf(h) * 10);
+  int x1 = ix + (int)(sinf(h) * 18);
+  int y1 = iy - (int)(cosf(h) * 18);
+  gfx->drawLine(x0, y0, x1, y1, pc);
 }
 
 void planeTag(int idx, int ix, int iy, const char *call, uint16_t pc) {
@@ -3820,7 +3833,8 @@ void restoreRect(int x, int y, int w, int h) {
 
 void erasePlaneMarks() {
   for (int i = 0; i < nMarks; i++) {
-    restoreRect(marks[i].x - 12, marks[i].y - 14, 26, 28);
+    if (showMarks && dirsOn) restoreRect(marks[i].x - 20, marks[i].y - 22, 41, 44);
+    else restoreRect(marks[i].x - 12, marks[i].y - 14, 26, 28);
     restoreRect(marks[i].bx - 1, marks[i].by - 1, marks[i].bw + 1, marks[i].bh + 1);
   }
   nMarks = 0;
@@ -3881,6 +3895,7 @@ void drawPlaneDots() {
     if (showMarks) {
       if (i == selected) gfx->drawCircle(ix, iy, 8, COL_MAG);
       planeArrow(ix, iy, planes[i].hdg, pc);
+      if (dirsOn) planeDir(ix, iy, planes[i].hdg, pc);
       if (nMarks < HFS_MAXP) {
         marks[nMarks].idx = i;
         marks[nMarks].x = ix;
@@ -4311,6 +4326,7 @@ void drawOneMark(int m) {
   if (showMarks) {
     if (i == selected) gfx->drawCircle(ix, iy, 8, COL_MAG);
     planeArrow(ix, iy, planes[i].hdg, pc);
+    if (dirsOn) planeDir(ix, iy, planes[i].hdg, pc);
     return;
   }
   if (i == selected) gfx->drawCircle(ix, iy, 6, COL_MAG);
@@ -5858,9 +5874,10 @@ void drawSettings() {
     gfx->setCursor(14, 222);
     gfx->setTextColor(COL_MID, COL_BG);
     gfx->print("SCREEN SAVER");
-    chip(108, 216, 96, 20, "MARKERS", showMarks);
-    chip(212, 216, 96, 20, "NUMBERS", !showMarks);
-    chip(316, 216, 150, 20, shipsOn ? "SHIPS ON" : "SHIPS", shipsOn);
+    chip(108, 216, 78, 20, "MARKERS", showMarks);
+    chip(190, 216, 78, 20, "NUMBERS", !showMarks);
+    chip(272, 216, 70, 20, "DIRS", dirsOn);
+    chip(346, 216, 120, 20, shipsOn ? "SHIPS ON" : "SHIPS", shipsOn);
     chip(14, 240, 84, 23, "OFF", saverMin == 0);
     chip(106, 240, 72, 23, "2m", saverMin == 2);
     chip(185, 240, 72, 23, "5m", saverMin == 5);
@@ -5983,13 +6000,16 @@ void tapSettings(int x, int y) {
     } else if (hit(x, y, 336, 193, 420, 213)) {
       unitsF = false;
       savePrefs();
-    } else if (hit(x, y, 108, 216, 204, 236)) {
+    } else if (hit(x, y, 108, 216, 186, 236)) {
       showMarks = true;
       savePrefs();
-    } else if (hit(x, y, 212, 216, 308, 236)) {
+    } else if (hit(x, y, 190, 216, 268, 236)) {
       showMarks = false;
       savePrefs();
-    } else if (hit(x, y, 316, 216, 466, 236)) {
+    } else if (hit(x, y, 272, 216, 342, 236)) {
+      dirsOn = !dirsOn;
+      savePrefs();
+    } else if (hit(x, y, 346, 216, 466, 236)) {
       shipsOn = !shipsOn;
       savePrefs();
       if (shipsOn) {
@@ -6848,7 +6868,9 @@ void onTap(int x, int y) {
 void connectWifi() {
   loadPrefs();
   if (wifiSsid[0] == 0) {
-    openWifi();
+    wifiFocus = 0;
+    wifiMsg[0] = 0;
+    drawWifi();
     return;
   }
 
